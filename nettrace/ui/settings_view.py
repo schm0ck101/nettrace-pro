@@ -31,6 +31,7 @@ def _spin(lo, hi, step=1, suffix="", decimals=None):
 
 class SettingsView(QWidget):
     applied = Signal()
+    check_updates = Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -159,6 +160,15 @@ class SettingsView(QWidget):
         v.addLayout(hb)
         grid.addWidget(g, 2, 0, 1, 2)
 
+        upd = QHBoxLayout()
+        self.auto_update = QCheckBox("Proposer les nouvelles versions au démarrage")
+        upd.addWidget(self.auto_update)
+        chk = QPushButton("Vérifier maintenant")
+        chk.clicked.connect(self.check_updates.emit)
+        upd.addWidget(chk)
+        upd.addStretch(1)
+        grid.addLayout(upd, 4, 0, 1, 2)
+
         about = QLabel(f"<b>{APP_NAME}</b> {APP_VERSION} — diagnostic réseau ICMP / traceroute. Créé par <b>{AUTHOR}</b> ({AUTHOR_URL}). "
                        f"Données : {data_dir()}")
         about.setObjectName("Muted")
@@ -221,6 +231,7 @@ class SettingsView(QWidget):
         self.record.setChecked(h["record"])
         self.retention.setValue(h["retention_days"])
         self.memory.setValue(h["memory_samples"])
+        self.auto_update.setChecked(bool(s.get("update.auto_check", True)))
         self.fav.setRowCount(0)
         for fav in s.get("favorites", []):
             self._add_fav(fav.get("name", ""), fav.get("host", ""))
@@ -258,6 +269,7 @@ class SettingsView(QWidget):
         s.set("ui.tray_notifications", self.tray_notif.isChecked())
         s.set("ui.minimize_to_tray", self.tray_min.isChecked())
         s.set("ui.sound", self.sound.isChecked())
+        s.set("update.auto_check", self.auto_update.isChecked())
         s.set("history.record", self.record.isChecked())
         s.set("history.retention_days", self.retention.value())
         s.set("history.memory_samples", self.memory.value())

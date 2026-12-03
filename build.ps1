@@ -4,10 +4,10 @@
 #   3. icône
 #   4. exécutable (PyInstaller) -> build\app\NetTracePro\NetTracePro.exe (interne, utilisé par l'installateur)
 #   5. version portable en un seul fichier -> dist\NetTracePro-Portable.exe
-#   7. publication GitHub (release vX.Y.Z : portable + installateur), sauf -NoRelease
+#   7. publication GitHub (release vX.Y.Z : portable + installateur) SEULEMENT avec -Release
 #   6. installateur (Inno Setup, si présent) -> dist\NetTracePro-Setup-1.0.2.exe
-# Utilisation : clic droit > Exécuter avec PowerShell, ou  .\build.ps1 [-SkipTests] [-SkipPortable]
-param([switch]$SkipTests, [switch]$SkipPortable, [switch]$NoRelease, [switch]$SkipInstaller, [switch]$InstallerOnly)
+# Utilisation : clic droit > Exécuter avec PowerShell, ou  .\build.ps1 [-SkipTests] [-SkipPortable] [-Release]
+param([switch]$SkipTests, [switch]$SkipPortable, [switch]$Release, [switch]$NoRelease, [switch]$SkipInstaller, [switch]$InstallerOnly)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -31,10 +31,16 @@ if (-not $InstallerOnly) {
 if (-not $SkipTests) {
     Write-Host "Tests unitaires..." -ForegroundColor Cyan
     $env:NETTRACE_DATA_DIR = Join-Path $env:TEMP "nettrace-build-tests"
-    & $py -m pytest -q tests\test_core.py
+    & $py -m pytest -q tests\test_imports.py tests\test_core.py tests\test_updater.py
     if ($LASTEXITCODE -ne 0) { throw "Les tests ont échoué" }
     Remove-Item Env:\NETTRACE_DATA_DIR
 }
+
+# Toujours (même avec -SkipTests) : PyInstaller écarte en silence un module
+# qui ne compile pas, et l'exe plante alors au démarrage.
+Write-Host "Compilation des sources..." -ForegroundColor Cyan
+& $py -m compileall -q nettrace
+if ($LASTEXITCODE -ne 0) { throw "Erreur de syntaxe dans les sources" }
 
 Write-Host "Icône..." -ForegroundColor Cyan
 & $py tools\make_icon.py
@@ -74,4 +80,6 @@ Copy-Item README.md dist\ -Force
 Write-Host "`nTerminé. Résultats dans le dossier dist\ :" -ForegroundColor Green
 Get-ChildItem dist | Format-Table Name, @{n="Taille (Mo)";e={ if ($_.PSIsContainer) { "{0:N1}" -f ((Get-ChildItem $_.FullName -Recurse | Measure-Object Length -Sum).Sum/1MB) } else { "{0:N1}" -f ($_.Length/1MB) } }}
 
-if (-not $NoRelease -and -not $SkipPortable -and -not $InstallerOnly) { & "$PSScriptRoot\tools\release.ps1" }
+# Publication uniquement sur demande explicite (jamais par défaut : une compilation de test ne publie rien)
+if ($Release -and -not $NoRelease -and -not $SkipPortable -and -not $InstallerOnly) { & "$PSScriptRoot\tools\release.ps1" }
+elseif (-not $Release) { Write-Host "Non publié (ajouter -Release pour publier sur GitHub)." -ForegroundColor Yellow }

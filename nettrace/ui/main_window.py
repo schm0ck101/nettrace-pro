@@ -21,6 +21,7 @@ from .history_view import HistoryView
 from .netinfo_view import NetInfoView
 from .notifications import Notifier
 from .settings_view import SettingsView
+from .update import Updater
 from .target_view import StatusDot, TargetView, interval_label
 
 log = logging.getLogger(__name__)
@@ -326,6 +327,11 @@ class MainWindow(QMainWindow):
         self._pub_timer = QTimer(self)
         self._pub_timer.timeout.connect(self.netinfo.refresh)
         self._pub_timer.start(10 * 60 * 1000)
+
+        # --- Mises à jour (releases GitHub) ---------------------------------
+        self.updater = Updater(settings, self)
+        self.settings_view.check_updates.connect(lambda: self.updater.check(True))
+        self.updater.check_at_startup()
 
     # ------------------------------------------------------------ pages
     def show_page(self, i: int):

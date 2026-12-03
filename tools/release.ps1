@@ -30,7 +30,12 @@ if (-not $FromCI) {
     if ($LASTEXITCODE -ne 0) { Say "git push a échoué : release non publiée." Yellow; return }
 }
 
-$assets = @(Get-ChildItem dist -File | Where-Object { $_.Name -like "*-Portable.exe" -or $_.Name -like "*-Setup-$ver.exe" } | ForEach-Object FullName)
+# version portable publiée sous un nom VERSIONNÉ (…-Portable-X.Y.Z.exe) : la mise à jour automatique la télécharge
+# à côté de l'exécutable en cours sans jamais tomber sur son nom (Windows refuse d'écraser un programme lancé)
+Get-ChildItem dist -File -Filter "*-Portable-*.exe" | Remove-Item -Force
+$plain = Get-ChildItem dist -File -Filter "*-Portable.exe" | Select-Object -First 1
+if ($plain) { Copy-Item $plain.FullName (Join-Path dist ($plain.BaseName + "-$ver.exe")) -Force }
+$assets = @(Get-ChildItem dist -File | Where-Object { $_.Name -like "*-Portable-$ver.exe" -or $_.Name -like "*-Setup-$ver.exe" } | ForEach-Object FullName)
 if ($assets.Count -lt 2) { Say "Exécutables manquants dans dist\ : release non publiée." Yellow; return }
 
 gh release view $tag *> $null
@@ -38,10 +43,14 @@ if ($LASTEXITCODE -eq 0) {
     Say "Release $tag existante : remplacement des fichiers..."
     gh release upload $tag $assets --clobber
 } else {
-    $prev = git describe --tags --abbrev=0 2>$null
-    $range = if ($LASTEXITCODE -eq 0 -and $prev) { "$prev..HEAD" } else { "HEAD" }
-    $changes = (git log $range --format="- %s" --no-merges) -join "`n"
-    $portable = Split-Path -Leaf ($assets | Where-Object { $_ -like "*-Portable.exe" })
+    # notes publiques = section de CHANGELOG.md (jamais les messages de commit : ils peuvent décrire un audit)
+    $cl = Join-Path (Split-Path $PSScriptRoot) "CHANGELOG.md"
+    $m = if (Test-Path $cl) { [regex]::Match((Get-Content $cl -Raw -Encoding UTF8), '(?ms)^## ' + [regex]::Escape($ver) + '[ \t]*\r?$(.*?)(?=^## |\z)') } else { $null }
+    if (-not $m -or -not $m.Success -or -not $m.Groups[1].Value.Trim()) {
+        Say "CHANGELOG.md sans section « ## $ver » : release NON publiée." Yellow; return
+    }
+    $changes = $m.Groups[1].Value.Trim()
+    $portable = Split-Path -Leaf ($assets | Where-Object { $_ -like "*-Portable-*.exe" })
     $setup = Split-Path -Leaf ($assets | Where-Object { $_ -like "*-Setup-*" })
     $notes = @"
 ## Téléchargement

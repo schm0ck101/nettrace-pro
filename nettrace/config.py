@@ -9,15 +9,21 @@ import copy
 import json
 import logging
 import os
+import sys
 import threading
 from pathlib import Path
 
 APP_NAME = "NetTrace Pro"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 AUTHOR = "SCHMOCK"
 AUTHOR_URL = "https://schmock.fr"
 
 log = logging.getLogger(__name__)
+
+
+def is_portable() -> bool:
+    """Version portable (un seul fichier « …-Portable….exe ») : mise à jour par remplacement de l'exe."""
+    return bool(getattr(sys, "frozen", False)) and "portable" in Path(sys.executable).stem.lower()
 
 
 def data_dir() -> Path:
@@ -62,6 +68,10 @@ DEFAULTS: dict = {
         "time_window": 600,       # s affichées sur le graphique temporel
         "graph_scale_ms": 0,      # 0 = automatique
         "sound": False,
+    },
+    "update": {
+        "auto_check": True,       # proposer les nouvelles versions au démarrage
+        "skip": "",               # version ignorée par l'utilisateur
     },
     "history": {
         "record": True,

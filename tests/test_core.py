@@ -158,3 +158,19 @@ def test_trace_session_live():
     ts, dest, _ = s.buffer.arrays()
     assert len(ts) == 8 and not np.isnan(dest).any()
     assert s.route_len == 1
+
+
+def test_points_a_traiter():
+    """Rapport : pertes vers la destination et saut en défaut listés ; saut « info » (ICMP limité) ignoré."""
+    from types import SimpleNamespace as NS
+
+    from nettrace.storage.export import todo_items
+    th = {"loss_warn": 5, "loss_crit": 15, "latency_warn": 100, "latency_bad": 200, "latency_crit": 400, "jitter_warn": 30}
+    st = NS(sent=100, loss_pct=8.0, avg=40.0, jitter=3.0)
+    rows = [NS(ttl=1, ip="192.168.1.1", hostname="", level=-1, state="Pertes ICMP non significatives", is_destination=False),
+            NS(ttl=2, ip="10.0.0.1", hostname="", level=2, state="Latence élevée", is_destination=False)]
+    items = todo_items(st, rows, th)
+    assert [lvl for lvl, _ in items] == [2, 2]
+    assert any("Pertes vers la destination : 8.0 %" in t for _, t in items)
+    assert not any("Saut 1" in t for _, t in items)
+    assert todo_items(NS(sent=100, loss_pct=0.0, avg=10.0, jitter=1.0), rows[:1], th) == []

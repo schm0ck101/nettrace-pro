@@ -69,6 +69,45 @@ def _fmt(v, unit=" ms"):
     return f"{v:.1f}{unit}"
 
 
+def todo_items(st, rows, th: dict) -> list[tuple[int, str]]:
+    """Points à traiter, du plus grave au moins grave : (niveau 1-3, texte). Les sauts intermédiaires qui
+    limitent seulement leurs réponses ICMP (niveau « info ») n'en font pas partie."""
+    out: list[tuple[int, str]] = []
+    if st.sent:
+        lp = st.loss_pct
+        if lp >= th.get("loss_crit", 15):
+            out.append((3, f"Pertes vers la destination : {lp:.1f} % (seuil critique {th.get('loss_crit', 15):g} %)"))
+        elif lp >= th.get("loss_warn", 5):
+            out.append((2, f"Pertes vers la destination : {lp:.1f} % (seuil d'alerte {th.get('loss_warn', 5):g} %)"))
+        avg = st.avg
+        if avg is not None and not (isinstance(avg, float) and math.isnan(avg)):
+            for lvl, key in ((3, "latency_crit"), (2, "latency_bad"), (1, "latency_warn")):
+                if avg >= th.get(key, 1e9):
+                    out.append((lvl, f"Latence moyenne vers la destination : {avg:.0f} ms (seuil {th[key]:g} ms)"))
+                    break
+        jit = st.jitter
+        if jit is not None and not (isinstance(jit, float) and math.isnan(jit)) and jit >= th.get("jitter_warn", 1e9):
+            out.append((1, f"Jitter vers la destination : {jit:.0f} ms (seuil {th['jitter_warn']:g} ms) : gênant pour la voix et la visio"))
+    for r in rows:
+        if r.level >= 1 and not r.is_destination:
+            out.append((r.level, f"Saut {r.ttl} ({r.ip or '*'}{' — ' + r.hostname if r.hostname else ''}) : {r.state}"))
+        elif r.level >= 1 and r.is_destination and not out:
+            out.append((r.level, f"Destination : {r.state}"))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def _todo_html(st, rows, th: dict, lvl_col: dict, e) -> str:
+    items = todo_items(st, rows, th)
+    if not items:
+        return ("<h2>Points à traiter</h2><p style='color:%s'><b>Aucun problème détecté</b> sur la période : "
+                "pertes, latence et jitter dans les seuils.</p>" % lvl_col.get(0, "#2e7d32"))
+    lab = {1: "À surveiller", 2: "Important", 3: "Critique"}
+    li = "".join(f"<tr><td style='color:{lvl_col.get(lvl, '#000')}; white-space:nowrap'><b>{lab.get(lvl, '')}</b></td>"
+                 f"<td>{e(txt)}</td></tr>" for lvl, txt in items[:12])
+    return ("<h2>Points à traiter</h2><table class='grid' width='100%' cellspacing='0'>"
+            f"<tr><th>Gravité</th><th>Constat</th></tr>{li}</table>")
+
+
 def export_pdf(source, path: str | Path, th: dict, events=None, title: str | None = None) -> Path:
     """Génère un rapport PDF : synthèse, graphiques, tableau des sauts,
     événements. Doit être appelé depuis le thread de l'interface."""
@@ -112,6 +151,14 @@ def export_pdf(source, path: str | Path, th: dict, events=None, title: str | Non
         hc.set_thresholds(th)
         hc.update_rows(rows)
         imgs["hops"] = hc.grab_image(1100, 380)
+        # un graphique de latence par saut (même rendu que la destination, échelle propre au saut)
+        for r in rows:
+            k = r.ttl - 1
+            if k >= hops.shape[1] or r.stats.sent == 0:
+                continue
+            tl.update_data(ts, hops[:, k], interval)
+            tl.set_window(0)
+            imgs[f"hop{r.ttl}"] = tl.grab_image(1100, 210)
     for w in (tl, lc, jc):
         w.deleteLater()
 
@@ -142,6 +189,7 @@ def export_pdf(source, path: str | Path, th: dict, events=None, title: str | Non
       <tr><td><b>Latence</b></td><td>moyenne {_fmt(st.avg)}, minimum {_fmt(st.min)}, maximum {_fmt(st.max)}</td></tr>
       <tr><td><b>Jitter</b></td><td>{_fmt(st.jitter)}</td></tr>
     </table>
+    {_todo_html(st, rows, th, lvl_col, e)}
     <h2>Latence de la destination</h2>
     <p><img src="img://timeline" width="690"></p>
     <h2>Pertes de paquets</h2>
@@ -150,7 +198,7 @@ def export_pdf(source, path: str | Path, th: dict, events=None, title: str | Non
     <p><img src="img://jitter" width="690"></p>
     """]
     if "hops" in imgs:
-        h.append('<h2>Comparatif par saut</h2><p><img src="img://hops" width="690"></p>')
+        h.append('<h2 style="page-break-before: always">Comparatif par saut</h2><p><img src="img://hops" width="690"></p>')
     h.append("<h2>Détail des sauts</h2><table class='grid' width='100%' cellspacing='0'>"
              "<tr><th>Saut</th><th>Adresse IP</th><th>Nom DNS</th><th>Pertes</th><th>Min</th>"
              "<th>Moy.</th><th>Max</th><th>Jitter</th><th>État</th></tr>")
@@ -171,12 +219,29 @@ def export_pdf(source, path: str | Path, th: dict, events=None, title: str | Non
             h.append(f"<tr><td>{_dt(ev.ts)}</td><td style='color:{col}'>"
                      f"{LEVEL_LABEL.get(ev.level, ev.level)}</td><td>{e(ev.message)}</td></tr>")
         h.append("</table>")
+    hop_imgs = [r for r in rows if f"hop{r.ttl}" in imgs]
+    if hop_imgs:
+        h.append("<h2 style='page-break-before: always'>Latence par saut</h2>"
+                 "<p class='muted'>Un graphique par saut, sur toute la période. "
+                 "Échelle de latence propre à chaque saut ; les barres rouges marquent les paquets perdus. "
+                 "Un routeur intermédiaire qui perd des paquets sans que la destination en perde se contente "
+                 "de limiter ses réponses ICMP : ce n'est pas un défaut.</p>")
+        for n, r in enumerate(hop_imgs):
+            s = r.stats
+            name = e(r.ip or "*") + (f" — {e(r.hostname)}" if r.hostname else "")
+            brk = " page-break-before: always;" if n and n % 5 == 0 else ""   # 5 sauts par page, jamais coupés
+            h.append(f"<h3 style='font-size:10pt; color:#14324f; margin-bottom:2px;{brk}'>Saut {r.ttl} : {name}"
+                     + (" (destination)" if r.is_destination else "") + "</h3>"
+                     f"<p class='muted' style='margin-top:0'>Pertes {s.loss_pct:.1f} % · moyenne {_fmt(s.avg)} · "
+                     f"min {_fmt(s.min)} · max {_fmt(s.max)} · jitter {_fmt(s.jitter)} · "
+                     f"<span style='color:{lvl_col.get(r.level, '#000')}'>{e(r.state)}</span></p>"
+                     f"<p><img src='img://hop{r.ttl}' width='690'></p>")
     h.append("</body></html>")
     doc.setHtml("".join(h))
 
     writer = QPdfWriter(str(path))
     writer.setPageSize(QPageSize(QPageSize.A4))
-    writer.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
+    writer.setPageMargins(QMarginsF(10, 10, 10, 10), QPageLayout.Millimeter)
     writer.setResolution(110)
     writer.setTitle(title or "Rapport NetTrace Pro")
     writer.setCreator(f"{APP_NAME} {APP_VERSION} — {AUTHOR}")
